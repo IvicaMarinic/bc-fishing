@@ -106,6 +106,7 @@ h2{font-size:20px;letter-spacing:-.2px;margin:24px 0 9px}
 .seg .on{background:var(--ink);color:#fff}
 .btn{display:block;width:100%;text-align:center;background:var(--magenta);color:#fff;font-weight:600;border-radius:15px;padding:14px;text-decoration:none;margin-top:10px}
 .btn.alt{background:var(--card);color:var(--magenta);border:1.500px solid var(--magenta)}
+.alert .lnk{font-weight:700;color:inherit;text-decoration:underline;padding:6px 0;margin:-6px 0}
 .chain{list-style:none;margin:10px 0 0;padding:0}
 .chain li{position:relative;padding:0 0 10px 22px;font-size:15px}
 .chain li::before{content:"";position:absolute;left:3px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2.500px solid var(--soft)}
