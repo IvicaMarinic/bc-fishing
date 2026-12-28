@@ -11,7 +11,7 @@ const SKY = c => c === 0 ? 'Clear' : c <= 2 ? 'Partly cloudy' : c === 3 ? 'Cloud
 const arrow = (d, s = 20, col = '#13272d') => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" style="transform:rotate(${d + 180}deg)" aria-hidden="true"><path d="M12 2 19 20l-7-4-7 4z" fill="${col}" stroke="#fff" stroke-width="1.200"/></svg>`;
 
 const HOME = { lat: 49.42, lon: -124.6, src: 'sample' };
-const S = { pos: store.get('pos', HOME), zone: null, wx: null, marine: null, tide: null, station: null, stations: [], rules: null, notices: null, insights: null, seg: 0, filter: 'mine', layers: store.get('layers', { zones: true, closures: true, wind: false, tides: false, depth: false }), err: {} };
+const S = { pos: store.get('pos', HOME), zone: null, wx: null, marine: null, tide: null, station: null, stations: [], rules: null, notices: null, insights: null, seg: 0, filter: 'mine', layers: store.get('layers', { zones: true, closures: true, wind: false, tides: false, charts: false, depth: false }), err: {} };
 if (S.pos.src === 'gps') S.pos.src = 'last';
 
 /* ---------- map ---------- */
@@ -20,11 +20,18 @@ map.attributionControl.setPrefix('');
 const esri = 'https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/';
 L.tileLayer(esri + 'World_Ocean_Base/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 13, maxZoom: 16, attribution: 'Esri, GEBCO, NOAA | DFO' }).addTo(map);
 const names = L.tileLayer(esri + 'World_Ocean_Reference/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 13, maxZoom: 16 }).addTo(map);
-const G = { zones: L.layerGroup(), closures: L.layerGroup(), wind: L.layerGroup(), tides: L.layerGroup(), depth: L.layerGroup() }, labels = L.layerGroup(), mine = L.layerGroup().addTo(map);
+const G = { zones: L.layerGroup(), closures: L.layerGroup(), wind: L.layerGroup(), tides: L.layerGroup(), charts: L.layerGroup(), depth: L.layerGroup() }, labels = L.layerGroup(), mine = L.layerGroup().addTo(map);
 let depthOK = null;
-const depth = L.tileLayer.wms('https://nonna-geoserver.data.chs-shc.ca/geoserver/wms', { layers: 'caris:NONNA 10', format: 'image/png', transparent: true, opacity: .8, maxZoom: 16, attribution: 'CHS NONNA, not for navigation' });
-depth.on('tileload', () => { depthOK = true; }).on('tileerror', () => { if (!depthOK) { depthOK = false; drawZone(); } });
+const depth = Depth.layer({ maxZoom: 16, attribution: 'Depths: CHS, not for navigation' });
 G.depth.addLayer(depth);
+// DFO's electronic charts, drawn at double resolution on sharp screens; the dpi keeps the text readable
+const sharp = devicePixelRatio > 1 ? 2 : 1;
+const charts = L.tileLayer.wms('https://egisp.dfo-mpo.gc.ca/arcgis/rest/services/chs/ENC_MaritimeChartService/MapServer/exts/MaritimeChartService/WMSServer', { layers: '0,1,2,3,4,5,6,7', version: '1.3.0', format: 'image/png', transparent: true, dpi: 96 * sharp, tileSize: 512, maxZoom: 16, crossOrigin: 'anonymous', attribution: 'Charts: DFO, not for navigation' });
+charts.wmsParams.width = charts.wmsParams.height = 512 * sharp;
+let chartsOK = null, chartTiles = 0;
+charts.on('loading', () => { chartTiles = 0; }).on('tileload', () => { chartTiles++; }).on('load', () => { const ok = chartTiles > 0; if (ok !== chartsOK) { chartsOK = ok; drawZone(); } });
+G.charts.addLayer(charts);
+depth.setZIndex(2); names.setZIndex(3); charts.setZIndex(4);
 const me = L.marker([S.pos.lat, S.pos.lon], { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [22, 22] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
 map.on('click', e => { stopGps(); move({ lat: e.latlng.lat, lon: e.latlng.lng, src: 'picked' }); });
 map.on('moveend', () => { drawLabels(); clearTimeout(drawWind.t); drawWind.t = setTimeout(drawWind, 500); drawStations(); });
@@ -65,7 +72,7 @@ $('#t-hour').oninput = paintWind;
 function applyLayers() {
   for (const k in G) S.layers[k] ? map.addLayer(G[k]) : map.removeLayer(G[k]);
   $('#timebar').hidden = !S.layers.wind; $('.phone').classList.toggle('windon', S.layers.wind); store.set('layers', S.layers);
-  drawLabels(); drawStations(); drawWind(); names.bringToFront();
+  drawLabels(); drawStations(); drawWind();
 }
 
 /* ---------- position ---------- */
@@ -102,6 +109,7 @@ function loadTide(ok = f => f) { if (!S.station) return; const st = S.station; r
 /* ---------- screens ---------- */
 const place = () => { const z = S.zone; return !z?.label ? 'Outside BC tidal fishing areas' : (z.off ? 'Nearest water: ' : '') + 'Subarea ' + z.label; };
 const areaName = () => { const p = S.rules && S.zone?.area && S.rules.areas[Rules.page(S.zone.area)]; return p ? (p.title.split(/\d(?= ?-| [A-Z])/).pop() || '').replace(/^ ?-? ?/, '').replace(/:? Recreational.*/, '') : ''; };
+const deep = z => { const d = z.label && !z.off ? Depth.at(S.pos.lat, S.pos.lon) : null; return d === null ? '' : `<p class="deep">${d < 0 ? 'Dries at low tide' : `About <b>${d < 10 ? d.toFixed(1) : Math.round(d)} m</b> deep at low tide`}</p>`; };
 const RCA = c => /Rockfish/.test(c.TypeEN);
 function drawZone() {
   const z = S.zone; if (!z) return;
@@ -111,10 +119,12 @@ function drawZone() {
   for (const c of z.shut) n.push(['bad', `You are inside a closure: ${c.NameEN.trim()} (${c.TypeEN})`, 'rules']);
   if (z.shutNear.length) n.push(['', `Within 500 m of a closure: ${z.shutNear.map(c => c.NameEN.trim()).join(', ')}`, 'rules']);
   if (z.near.length) n.push(['', `Close to the boundary with ${z.near.join(', ')}`, 'rules']);
-  if (S.layers.depth && depthOK === false) n.push(['', 'The detailed depth server is not answering. Showing the basic depth map.', '']);
+  if (S.layers.depth && depthOK === false) n.push(['', 'The depth map could not be loaded. Showing the basic map.', '']);
+  else if (S.layers.depth && depthOK && z.label && !z.off && Depth.at(S.pos.lat, S.pos.lon) === null) n.push(['', 'No detailed depths saved for this spot yet', '']);
+  if (S.layers.charts && chartsOK === false) n.push(['', 'The marine charts could not be loaded. Showing the basic map.', '']);
   if (S.err.gps) n.push(['', S.err.gps, '']);
   if (S.pos.acc > 200) n.push(['', `GPS is only accurate to ${Math.round(S.pos.acc)} m right now`, '']);
-  $('#zonecard').innerHTML = `<div class="row"><div><h1>${z.label ? 'Subarea ' + esc(z.label) : 'Outside BC waters'}</h1><p>${z.off ? `On shore, ${z.off < 950 ? Math.round(z.off / 50) * 50 + ' m' : (z.off / 1000).toFixed(1) + ' km'} from this water` : esc(areaName())}</p></div><button class="src ${src[1] ? 'live' : ''}" id="b-src">${src[0]}</button></div>` + n.slice(0, 3).map(x => `<button class="note ${x[0]}" data-go="${x[2]}">${esc(x[1])}</button>`).join('');
+  $('#zonecard').innerHTML = `<div class="row"><div><h1>${z.label ? 'Subarea ' + esc(z.label) : 'Outside BC waters'}</h1><p>${z.off ? `On shore, ${z.off < 950 ? Math.round(z.off / 50) * 50 + ' m' : (z.off / 1000).toFixed(1) + ' km'} from this water` : esc(areaName())}</p>${deep(z)}</div><button class="src ${src[1] ? 'live' : ''}" id="b-src">${src[0]}</button></div>` + n.slice(0, 3).map(x => `<button class="note ${x[0]}" data-go="${x[2]}">${esc(x[1])}</button>`).join('');
   $('#b-src').onclick = startGps;
 }
 function tideNow() { const c = S.tide?.curve; if (!c?.length) return null; const n = Date.now(); let i = c.findIndex(p => p.t > n); if (i < 1) return null; const a = c[i - 1], b = c[i], v = a.v + (b.v - a.v) * (n - a.t) / (b.t - a.t); return { v, up: b.v > a.v, next: S.tide.hilo.find(p => p.t > n) }; }
@@ -245,7 +255,7 @@ document.addEventListener('click', e => {
   else if (d.x) { const m = document.getElementById(d.x); m.hidden = !m.hidden; b.setAttribute('aria-expanded', !m.hidden); }
 });
 $('#b-locate').onclick = startGps;
-$('#b-layers').onclick = () => sheet('<h2>Show on the map</h2><div class="list">' + [['zones', 'Fishing subareas', 'DFO boundaries and numbers'], ['closures', 'Closures', 'Rockfish conservation and protected areas'], ['wind', 'Wind forecast', 'Arrows for the next 48 hours'], ['tides', 'Tide stations', 'Tap one for its next tides'], ['depth', 'Detailed depths', 'Canadian Hydrographic Service survey']].map(l => `<button class="li" role="switch" aria-checked="${!!S.layers[l[0]]}" data-layer="${l[0]}"><span><b>${l[1]}</b><small>${l[2]}</small></span><span class="sw"></span></button>`).join('') + '</div><p class="muted">Boundaries and depths are for information, not navigation.</p>', b => b.querySelectorAll('[data-layer]').forEach(e => e.onclick = () => { const k = e.dataset.layer; S.layers[k] = !S.layers[k]; e.setAttribute('aria-checked', S.layers[k]); if (k === 'depth') depthOK = null; applyLayers(); drawZone(); }));
+$('#b-layers').onclick = () => sheet('<h2>Show on the map</h2><div class="list">' + [['zones', 'Fishing subareas', 'DFO boundaries and numbers'], ['closures', 'Closures', 'Rockfish conservation and protected areas'], ['wind', 'Wind forecast', 'Arrows for the next 48 hours'], ['tides', 'Tide stations', 'Tap one for its next tides'], ['depth', 'Depth map', 'Seabed shape and depths, south coast'], ['charts', 'Marine charts', 'Official depths, contours and hazards']].map(l => `<button class="li" role="switch" aria-checked="${!!S.layers[l[0]]}" data-layer="${l[0]}"><span><b>${l[1]}</b><small>${l[2]}</small></span><span class="sw"></span></button>`).join('') + '</div><p class="muted">Depths are in metres at low tide. On the marine charts, a small digit after a depth is tenths of a metre. The depth map has one point about every 100 m, so it can miss rocks and shoals.</p><p class="muted">Boundaries, charts and depths are for information, not navigation. Charts contain information licensed under the <a href="https://open.canada.ca/en/open-government-licence-canada" target="_blank" rel="noopener">Open Government Licence - Canada</a>.</p><p class="muted">This product was made by the BC Fishing app and contains intellectual property of the Canadian Hydrographic Service (CHS) of the Department of Fisheries and Oceans. This product does not meet the requirements of the Navigation Safety Regulations, 2020 under the Canada Shipping Act, 2001. Charts and publications issued by or on the authority of CHS must be used to meet the requirements of those regulations. The copyright in the data are and remain the property of His Majesty the King in Right of Canada and shall not be sold, licensed, leased, assigned or given to a third party. The incorporation of CHS data in this product does not constitute an endorsement or an approval of this product by the Canadian Hydrographic Service, the Department of Fisheries and Oceans or His Majesty the King in Right of Canada.</p>', b => b.querySelectorAll('[data-layer]').forEach(e => e.onclick = () => { const k = e.dataset.layer; S.layers[k] = !S.layers[k]; e.setAttribute('aria-checked', S.layers[k]); if (k === 'charts') chartsOK = null; const other = { depth: 'charts', charts: 'depth' }[k]; if (other && S.layers[k]) { S.layers[other] = false; b.querySelector(`[data-layer=${other}]`).setAttribute('aria-checked', false); } applyLayers(); drawZone(); }));
 
 /* ---------- start ---------- */
 const fit = () => { document.documentElement.style.setProperty('--fit', (innerHeight - 40) / 878); }; fit(); addEventListener('resize', fit);
@@ -256,6 +266,7 @@ const tick = () => { $('#clock').textContent = new Date().toLocaleTimeString('en
     Geo.load(z, c); Object.assign(S, { stations: s, rules: r, notices: n, insights: i }); Rules.linkSeries(n.notices);
   } catch (e) { $('#zonecard').innerHTML = `<h1>Could not start</h1><p>The saved fishing data did not load (${esc(e.message)}). Reload to try again.</p>`; return; }
   buildShapes(); move(S.pos); applyLayers(); tick(); if (store.get('gps', false)) startGps();
+  Depth.load().then(() => { depthOK = true; depth.redraw(); }).catch(() => { depthOK = false; }).finally(drawZone);
   window.__app = { S, Geo, Rules, map, move, go };
 })();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
