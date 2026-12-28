@@ -199,30 +199,32 @@ function drawRules() {
   h += `<a class="btn alt" href="${esc(R.url)}" target="_blank" rel="noopener">See DFO's page for this area</a><p class="muted" style="margin-top:12px">Copied from DFO ${stamp(S.rules.checked)}. DFO's own page and notices are the official rules.</p>`;
   $('#s-rules').innerHTML = h;
 }
-const N = no => S.notices.notices.find(n => n.no === no);
+const N = k => S.notices.notices.find(n => String(n.id) === k || n.no === k); // FN numbers start again each January, so ids are safer
+// notices sent after a summary was written that look like the same topic here
+const newer = (i, all) => all.filter(({ n, fit }) => n.id > S.insights.upTo && ['here', 'wide', 'unsure'].includes(fit) && new RegExp(i.watch, 'i').test(n.subject)).map(x => x.n);
 function drawUpdates() {
   if (!S.notices || !S.zone) return;
   const a = S.zone.area, all = S.notices.notices.map(n => ({ n, fit: Rules.noticeFit(n, a) })), seen = store.get('seen', firstSeen());
   const mineL = all.filter(x => x.fit === 'here' || x.fit === 'wide'), cur = mineL.filter(x => !x.n.replacedBy && !x.n.ended), oldL = mineL.filter(x => x.n.replacedBy || x.n.ended), un = all.filter(x => x.fit === 'unsure' && !x.n.ended && !x.n.replacedBy);
   const fresh = cur.filter(x => x.n.id > seen).length; $('#badge').hidden = !fresh; $('#badge').textContent = fresh;
-  const item = ({ n }) => `<button class="li" data-n="${esc(n.no)}"><span><b>${esc(tidy(n.subject))}</b><small>${esc(n.no)}, ${esc(n.issued)}</small></span>${n.replacedBy ? `<span class="pill">Replaced</span>` : n.ended ? '<span class="pill">May have ended</span>' : n.id > seen ? '<span class="pill chk">New</span>' : ''}</button>`;
+  const item = ({ n }) => `<button class="li" data-n="${n.id}"><span><b>${esc(tidy(n.subject))}</b><small>${esc(n.no)}, ${esc(n.issued)}</small></span>${n.replacedBy ? `<span class="pill">Replaced</span>` : n.ended ? '<span class="pill">May have ended</span>' : n.id > seen ? '<span class="pill chk">New</span>' : ''}</button>`;
   const list = l => l.length ? `<div class="list">${l.map(item).join('')}</div>` : '<div class="card muted">Nothing here right now.</div>';
   const today = new Date(), ins = S.insights.items.filter(i => (i.areas === 'all' || i.areas.includes(a)) && new Date(i.until + 'T23:59') > today);
   let h = head('Updates') + (Date.now() - new Date(S.notices.checked) > 2 * 864e5 ? `<div class="alert soft"><b>Notices may be out of date</b>Last checked ${stamp(S.notices.checked)}.</div>` : '');
   h += `<div class="seg"><button data-f="mine" class="${S.filter === 'mine' ? 'on' : ''}">${a ? 'Area ' + a : 'My area'}</button><button data-f="all" class="${S.filter === 'all' ? 'on' : ''}">All of BC</button></div>`;
   if (S.filter === 'mine') {
-    h += '<h2 style="margin-top:0">What the notices add up to</h2>' + ins.map(i => `<div class="card fit"><h3>${esc(i.topic)}</h3><p><b>${esc(i.now)}</b></p><p>${esc(i.detail)}</p><ol class="chain">${i.chain.map(c => `<li class="${c[2]}"><button data-n="${c[0]}">${c[0]}</button> ${esc(c[1])}</li>`).join('')}</ol></div>`).join('');
-    h += `<p class="muted">Written by Claude on ${esc(S.insights.written)} from the notices listed. It can be wrong, so open the originals before relying on it.</p><button class="btn" id="b-ask">Ask Claude about the rules here</button>`;
-    h += `<h2>Current notices</h2>${list(cur)}`; if (un.length) h += `<h2>Might affect you</h2><p class="muted">DFO's wording doesn't name an area.</p>${list(un)}`; if (oldL.length) h += `<h2>Replaced or ended</h2>${list(oldL.slice(0, 12))}`;
+    if (ins.length) h += '<h2 style="margin-top:0">What the notices add up to</h2>' + ins.map(i => `<div class="card fit"><h3>${esc(i.topic)}</h3>${(w => w.length ? `<div class="alert soft"><b>This summary may be out of date</b>DFO has since sent: ${w.slice(0, 6).map(n => `<button class="lnk" data-n="${n.id}">${esc(n.no)}</button>`).join(', ')}${w.length > 6 ? ` and ${w.length - 6} more` : ''}. Read ${w.length > 1 ? 'those' : 'that'} first.</div>` : '')(newer(i, all))}<p><b>${esc(i.now)}</b></p><p>${esc(i.detail)}</p><ol class="chain">${i.chain.map(c => `<li class="${c[2]}"><button data-n="${S.notices.notices.find(n => n.no === c[0] && n.id <= S.insights.upTo)?.id || c[0]}">${c[0]}</button> ${esc(c[1])}</li>`).join('')}</ol></div>`).join('');
+    h += `${ins.length ? `<p class="muted">Written by Claude on ${esc(S.insights.written)} from the notices listed. It can be wrong, so open the originals before relying on it.</p>` : ""}<button class="btn" id="b-ask">Ask Claude about the rules here</button>`;
+    const late = x => Date.now() - new Date(x.n.issued) < 90 * 864e5, aged = cur.filter(x => !late(x)); h += `<h2>Current notices</h2>${list(cur.filter(late))}`; if (aged.length) h += `<h2>Older notices that may still apply</h2><p class="muted">Sent more than 90 days ago. No later notice clearly replaces them, so check with DFO.</p>${list(aged)}`; if (un.length) h += `<h2>Might affect you</h2><p class="muted">DFO's wording doesn't name an area.</p>${list(un)}`; if (oldL.length) h += `<h2>Replaced or ended</h2>${list(oldL.slice(0, 12))}`;
   } else h += list(all);
-  h += `<p class="muted">Showing ${S.notices.notices.length} recent recreational notices for ${S.notices.year}. Checked ${stamp(S.notices.checked)}. <a href="https://notices.dfo-mpo.gc.ca/fns-sap/index-eng.cfm?pg=fishery_search" target="_blank" rel="noopener">Search all DFO notices</a></p>`;
+  h += `<p class="muted">Holds ${S.notices.notices.length} recreational notices sent since ${esc(S.notices.since)}. Checked ${stamp(S.notices.checked)}. <a href="https://notices.dfo-mpo.gc.ca/fns-sap/index-eng.cfm?pg=fishery_search" target="_blank" rel="noopener">Search all DFO notices</a></p>`;
   $('#s-updates').innerHTML = h; const b = $('#b-ask'); if (b) b.onclick = () => ask(cur.map(x => x.n));
 }
 // on first use, only notices from the last three days count as new
 const firstSeen = () => Math.max(0, ...S.notices.notices.filter(n => Date.now() - new Date(n.issued) > 3 * 864e5).map(n => n.id));
 const tidy = s => { s = s.replace(/^(recreational|sanitary)( fisheries)?\s*[-:]?\s*/i, '').replace(/\.$/, ''); return s === s.toUpperCase() ? s[0] + s.slice(1).toLowerCase() : s; };
 function notice(no) {
-  const n = N(no); if (!n) return tell(no, 'This notice is not in the saved list.');
+  const n = N(no); if (!n) return tell(no, 'This notice is not in the saved list. Search for it on the DFO site.');
   sheet(`<h2>${esc(tidy(n.subject))}</h2><p class="muted">${esc(n.no)}, sent ${esc(n.issued)}</p>${n.replacedBy ? `<div class="alert soft"><b>Replaced by ${esc(n.replacedBy)}</b></div>` : n.ended ? '<div class="alert soft"><b>May have ended</b>The last date in this notice has passed.</div>' : ''}<a class="btn" href="${esc(n.url)}" target="_blank" rel="noopener">Open the original at DFO</a><button class="btn alt" id="b-n">Ask Claude about this notice</button><div class="card text" style="margin-top:14px">${esc(n.text.split('\nReturn to Main Menu')[0].replace(/([a-z)]\.) (?=[A-Z][a-z]+ ?[a-z]*:|Effective|Area \d)/g, '$1\n\n'))}</div>`, () => { $('#b-n').onclick = () => ask([n]); });
 }
 function ask(ns) {

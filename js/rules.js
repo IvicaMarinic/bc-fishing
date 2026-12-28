@@ -60,7 +60,7 @@ const Rules = (() => {
       const key = /Marine Biotoxin.*Summary for all Areas/i.test(s) ? 'biotoxin' : sec ? 'sec' + sec[1] : /SHELLI/.test(s) ? 'shelli' : /Rainfall Warning/i.test(s) ? null : null;
       if (key) { if (last[key]) n.replacedBy = last[key]; else last[key] = n.no; }
       const sup = n.text.match(/supersedes (?:fishery notice )?(FN ?\d+)/i);
-      if (sup) { const o = list.find(x => x.no === sup[1].replace(' ', '')); if (o) o.replacedBy = n.no; }
+      if (sup) { const o = list.find(x => x.id < n.id && x.no === sup[1].replace(' ', '')); if (o) o.replacedBy = n.no; }
       // an emergency closure whose every subarea is named in a newer "now revoked" notice
       if (/Emergency Sanitary Closure/i.test(s) && !/revoked/i.test(s)) { const subs = x => x.split(/PSN|\. /)[0].match(/\d+-\d+/g) || [], mineS = subs(s), r = list.find(x => x.id > n.id && /revoked/i.test(x.subject) && mineS.length && mineS.every(k => subs(x.subject).includes(k))); if (r) n.replacedBy = r.no; }
       const e = ends(n); n.ended = !!e && e < new Date(); n.ends = e;
