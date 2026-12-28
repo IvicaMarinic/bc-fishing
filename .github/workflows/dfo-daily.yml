@@ -1,0 +1,37 @@
+# Checks DFO's rules and notices every day and updates the app.
+# Lives at .github/workflows/dfo-daily.yml in the GitHub project.
+name: Daily DFO check
+on:
+  schedule:
+    - cron: '17 12 * * *'   # 4:17 am in winter, 5:17 am in summer, Pacific time
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency: dfo-daily
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fishery notices
+        shell: powershell
+        run: ./tools/update-notices.ps1
+      - name: Limits, openings and closures
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: ./tools/update-rules.ps1
+      - name: Update the app
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/rules.json data/notices.json
+          if git diff --cached --quiet; then echo 'Nothing was saved'; exit 0; fi
+          git commit -m 'Daily DFO check'
+          git pull --rebase && git push
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
